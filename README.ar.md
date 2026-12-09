@@ -30,8 +30,8 @@
 ## الشرح
 
 - [طريقة التشغيل](INSTALL.ar.md)
-- [نتائج دراسة البوت لودر](BOOTLOADER.md)
-- [البناء من السورس](openwrt/README.md)
+- [رحلة دراسة وتطوير برنامج الإقلاع](BOOTLOADER.ar.md)
+- [بناء النظام من الشفرة المصدرية](openwrt/README.md)
 
 الإصدار القادم v0.2 هدفه تشغيل منافذ الشبكة.
 
@@ -45,7 +45,7 @@
 بنجاح، وملفات تجارب البوتلودر وملف التحقق
 من سلامة التحميل.
 
-[السورس الكامل](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/tree/source-v0.1)
+[الشفرة المصدرية الكاملة](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/tree/source-v0.1)
 
 ## الترخيص والمشاركة
 

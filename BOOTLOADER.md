@@ -1,133 +1,204 @@
-# ZTE H188A V2 — Bootloader research
+# From a restricted bootloader to OpenWrt
 
-[Home](README.md) | [RAM boot](INSTALL.md)
+[العربية](BOOTLOADER.ar.md) | [Home](README.md)
 
-## 1. Tested hardware and bootloader
+A practical journey into router development and reverse engineering.
 
-Two WE Egypt ZTE ZXHN H188A V2 devices,
-manufactured in December 2020 and March 2021.
+## 1. Our objective
 
-Both reported the following bootloader banner:
+We wanted to bring OpenWrt to the ZTE H188A V2,
+giving old ISP routers a new life.
+
+Our first objective was simple: run OpenWrt from
+RAM without replacing the original firmware.
+
+RAM is temporary working memory, whereas NAND
+is permanent storage. Developing in RAM allows
+us to experiment while reducing flash-writing risks.
+
+## 2. The first obstacle: the bootloader
+
+A bootloader is the program responsible for
+initializing the hardware and starting the
+operating system.
+
+We connected to the router through UART,
+a serial communication interface that allows
+developers to communicate directly with the device.
+
+Unfortunately, the help menu exposed very few
+commands. The usual development functions were
+not available through the normal interface.
+
+We decided to investigate the existing bootloader
+rather than replace it.
+
+## 3. Obtaining the original bootloader
+
+To understand the bootloader, we first needed
+a copy of its compiled binary.
+
+We investigated the original WE firmware's
+configuration file and obtained root shell access
+to its Linux operating system.
+
+Root is the administrative account in Linux,
+providing access to system resources and storage.
+
+This allowed us to inspect the flash partition
+layout and obtain read-only backups.
+
+The bootloader backup was 256 KiB and was
+transferred to our Ubuntu development machine.
+
+Obtaining these backups may require different
+approaches on different ISP firmware versions.
+
+## 4. Understanding compiled software
+
+We discovered that the bootloader contained
+an LZMA-compressed second stage.
+
+After decompression, we obtained a 188,608-byte
+big-endian MIPS binary.
+
+Disassembly converts machine instructions into
+human-readable assembly instructions. It allows
+developers to study compiled software even when
+its original source code is unavailable.
+
+We examined the command strings, command table,
+internal functions and runtime memory layout.
+
+A command table associates command names with
+the functions responsible for performing them.
+
+Our important discovery was that useful internal
+functions still existed despite the limited
+command interface.
+
+## 5. Discovering serial file transfer
+
+We still needed a way to transfer an operating
+system into the router's RAM.
+
+Our investigation identified an undocumented
+XMODEM receiver that was absent from the help menu.
+
+XMODEM is a serial file-transfer protocol that
+divides files into packets and checks their integrity.
+
+During testing, the bootloader reported:
+
+    received error
+
+However, subsequent experiments confirmed that
+data had reached RAM despite this message.
+
+The error message alone was therefore not sufficient
+to establish whether a transfer had failed.
+
+Further analysis identified:
+
+- Standard 128-byte XMODEM packets.
+- Support for 1024-byte packets.
+- CRC-16 and legacy checksum validation.
+- Packet sequence checking and retransmission.
+
+XMODEM-128 was verified on hardware.
+XMODEM-1K remains untested.
+
+A native XMODEM sending function has not
+yet been identified.
+
+## 6. Making the bootloader useful
+
+Transferring files into RAM was only part
+of the problem. We also needed memory inspection
+and execution capabilities.
+
+Our analysis showed that relevant functionality
+already existed internally.
+
+Temporary command-table research allowed us
+to evaluate these capabilities without permanently
+replacing the original bootloader.
+
+The following experimental files resulted
+from this work:
+
+| File | Purpose |
+|---|---|
+| h188a-ram02-read-dump-jump.bin | Temporary RAM command-table modification |
+| h188a-ram03-return.bin | Minimal execution-and-return test |
+
+Both files are 128 bytes.
+
+The experiments established the foundation
+for loading and running OpenWrt from RAM.
+
+Different bootloader versions may have different
+memory layouts. Matching version strings alone
+do not establish patch compatibility.
+
+## 7. The breakthrough: OpenWrt boots
+
+We prepared an experimental OpenWrt initramfs
+for the EcoNet EN751627 platform.
+
+An initramfs is an initial filesystem loaded
+into RAM. It allows Linux to start without
+requiring a permanently installed root filesystem.
+
+Our first image successfully booted into
+Linux 6.18.52 and reached the OpenWrt console.
+
+We subsequently reproduced the success on
+a second physical H188A V2 router.
+
+Both devices used the following bootloader:
 
     EN751627 at Wed Jul 29 18:29:54 CST 2020
     version 1.1 free bootbase
 
-Hardware:
-- EcoNet EN751627
-- Big-endian MIPS architecture
-- 128 MiB DDR3 RAM
-- 128 MiB SPI NAND
+The original firmware and bootloader remained intact.
 
-## 2. Original limitations
+## 8. Where we are now
 
-The original CSPBOOT command interface exposes
-only a limited selection of commands.
+Version 0.1 is a proof of concept, not a
+fully functional router operating system.
 
-The objective was to establish a temporary OpenWrt
-development environment without replacing the
-original bootloader or programming NAND.
+We confirmed:
 
-## 3. Bootloader investigation
-
-The original bootloader was extracted and its
-compressed second stage was analysed using MIPS
-disassembly.
-
-Our investigation identified:
-
-- Stage 2 runtime memory layout.
-- Command names and command-table structures.
-- Internal memory-handling functions.
-- UART transmission and reception functions.
-- An undocumented XMODEM receiver.
-
-Obtaining the original bootloader may require different
-methods depending on the device and firmware version.
-This research focuses on the analysis of the extracted
-bootloader and its capabilities.
-
-## 4. XMODEM findings
-
-The bootloader contains an XMODEM receive
-implementation that is not advertised by its
-normal help menu.
-
-Our hardware experiments confirmed that data
-can be transferred from a computer into RAM.
-
-The bootloader can sometimes report "received error"
-even when transferred data is present in memory.
-The message alone is therefore not a reliable
-indicator of transfer integrity.
-
-Further static analysis identified:
-
-- Standard 128-byte XMODEM packets.
-- Support for 1024-byte packets.
-- CRC-16 with polynomial 0x1021.
-- Legacy 8-bit checksum validation.
-- Packet sequence checking.
-- Duplicate packet handling.
-- UART reception timeouts.
-- Retransmission handling.
-
-XMODEM-128 has been verified on physical hardware.
-XMODEM-1K remains to be tested.
-
-The implementation examined is receive-only.
-A native XMODEM sender has not been identified.
-
-## 5. Temporary bootloader research
-
-Our investigation established that useful internal
-functions remained present despite the restricted
-command interface.
-
-A temporary RAM modification was evaluated during
-development, allowing further investigation and
-successful experimental OpenWrt booting.
-
-The original bootloader was not permanently replaced.
-
-The release contains the experimental research
-artifacts and the first successfully booted OpenWrt
-initramfs image.
-
-## 6. Experimental validation
-
-Successful OpenWrt RAM boot was demonstrated on
-both tested H188A V2 devices.
-
-Confirmed:
-- UART console.
-- Linux 6.18.52 boot.
+- OpenWrt RAM boot on two physical devices.
+- UART console and Linux userspace.
 - Four logical CPU threads.
-- OpenWrt userspace.
+- 128 MiB RAM.
 - USB controller detection.
 
-Ethernet, Wi-Fi and permanent installation remain
-outside the scope of v0.1.
+Ethernet, Wi-Fi and internal flash support
+were not enabled in this initial image.
 
-## 7. Compatibility with other variants
+[Download the experimental release](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.1)
 
-The project welcomes research on other ISP variants
-and the related H288A V1.1.
+## 9. What comes next?
 
-Bootloader version strings alone are insufficient
-to establish binary compatibility.
+Having established a working development
+environment, we can now focus on hardware support.
 
-Different builds may have different runtime
-layouts and internal implementations.
+The next milestone is Ethernet support, followed
+by Wi-Fi, USB storage, performance improvements
+and safe permanent installation.
 
-H288A compatibility has not yet been established.
+Our device-specific source code and build
+configuration are available in the
+[OpenWrt development section](openwrt/README.md).
 
-## 8. Outstanding research
+We welcome developers investigating other ISP
+variants and related EcoNet-based routers.
 
-- Verify XMODEM-1K on hardware.
-- Investigate native serial download capabilities.
-- Establish reliable read-only NAND backup.
-- Investigate stock firmware recovery.
-- Compare other ISP bootloader variants.
+We hope the concepts and discoveries documented
+here will also help other embedded Linux projects.
 
-Original proprietary bootloader dumps are not
+Original proprietary firmware dumps are not
 distributed by this project.
