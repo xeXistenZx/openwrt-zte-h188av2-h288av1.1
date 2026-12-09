@@ -1,0 +1,50 @@
+diff --git a/target/linux/econet/dts/en751627_zte_h188a-v2.dts b/target/linux/econet/dts/en751627_zte_h188a-v2.dts
+new file mode 100644
+index 0000000000..a698a316d9
+--- /dev/null
++++ b/target/linux/econet/dts/en751627_zte_h188a-v2.dts
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/dts-v1/;
++
++#include "en751627.dtsi"
++
++/ {
++	model = "ZTE ZXHN H188A V2";
++	compatible = "zte,h188a-v2", "econet,en751627";
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0x00000000 0x08000000>;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200 earlycon";
++		stdout-path = "/serial@1fbf0000:115200";
++	};
++};
++
++/* RAM-only development: do not probe internal SPI NAND */
++&spi_ctrl {
++	status = "disabled";
++};
+diff --git a/target/linux/econet/image/en751627.mk b/target/linux/econet/image/en751627.mk
+index 299b947703..9e1074dca9 100644
+--- a/target/linux/econet/image/en751627.mk
++++ b/target/linux/econet/image/en751627.mk
+@@ -9,3 +9,15 @@ define Device/zyxel_ex3301-t0
+   DEVICE_PACKAGES := kmod-usb3 kmod-mt7915e kmod-mt7915-firmware
+ endef
+ TARGET_DEVICES += zyxel_ex3301-t0
++
++# ZTE ZXHN H188A V2 - experimental RAM-only development
++define Device/zte_h188a-v2
++  DEVICE_VENDOR := ZTE
++  DEVICE_MODEL := ZXHN H188A
++  DEVICE_VARIANT := V2
++  DEVICE_DTS := en751627_zte_h188a-v2
++  DEVICE_DESCRIPTION := Experimental RAM-only OpenWrt development
++  IMAGES :=
++  KERNEL_INITRAMFS := kernel-bin | append-dtb
++endef
++TARGET_DEVICES += zte_h188a-v2
