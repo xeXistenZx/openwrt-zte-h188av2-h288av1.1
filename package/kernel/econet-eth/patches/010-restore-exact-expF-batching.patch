@@ -1,0 +1,95 @@
+--- a/econet_qdma.c
++++ b/econet_qdma.c
+@@ -490,11 +490,27 @@
+ 		      HRTIMER_MODE_REL);
+ }
+ 
++/* Software TX queues are distinct from QDMA descriptor rings.  A single
++ * done ring can return packets from several Linux TX queues during one poll.
++ * Collect exact (netdev_queue *, packets, bytes) groups and report one BQL
++ * completion per group per poll, as required by the BQL API.
++ *
++ * The EN751221 driver has at most EN75_NUM_GDM_PORTS net devices, each
++ * exposing EN75_NUM_SOFT_QUEUES.  Most polls touch only one queue.
++ */
++struct en75_tx_bql_batch {
++	struct netdev_queue *txq;
++	u32 packets;
++	u32 bytes;
++};
++
+ static int en75_poll_tx_complete(struct napi_struct *napi, int budget)
+ {
+ 	struct qregs_doneq_state state;
+ 	struct en75_tx_doneq *done_q;
+ 	struct en75_qdma *qdma;
++	struct en75_tx_bql_batch batch[EN75_NUM_SOFT_QUEUES * EN75_NUM_GDM_PORTS];
++	unsigned int batch_used = 0;
+ 	int id, irq_queued;
+ 	u32 done = 0, head;
+ 
+@@ -580,13 +596,52 @@
+ 
+ 		txq = netdev_get_tx_queue(skb->dev,
+ 					  skb_get_queue_mapping(skb));
+-		netdev_tx_completed_queue(txq, 1, skb->len);
++		/* Queue identity, not QDMA ring ID, determines BQL ownership. */
++		{
++			unsigned int i;
++
++			for (i = 0; i < batch_used; i++)
++				if (batch[i].txq == txq)
++					break;
++
++			if (unlikely(i == ARRAY_SIZE(batch))) {
++				/* Unreachable for the current two-port topology;
++				 * preserve accounting if the driver is reused.
++				 */
++				WARN_ON_ONCE(1);
++				netdev_tx_completed_queue(txq, 1, skb->len);
++				if (netif_tx_queue_stopped(txq)) {
++					atomic_inc(&qdma->tx_path_stats.done_wake_queue);
++					netif_tx_wake_queue(txq);
++				}
++			} else {
++				if (i == batch_used) {
++					batch[i].txq = txq;
++					batch[i].packets = 0;
++					batch[i].bytes = 0;
++					batch_used++;
++				}
++				batch[i].packets++;
++				batch[i].bytes += skb->len;
++			}
++		}
++
++		dev_kfree_skb_any(skb);
++	}
++
++	/* This is the completion round's single BQL update per actual queue.
++	 * Flow control and BQL remain separate: a queue is woken only after
++	 * its completion bytes have been reported.
++	 */
++	for (unsigned int i = 0; i < batch_used; i++) {
++		struct netdev_queue *txq = batch[i].txq;
++
++		netdev_tx_completed_queue(txq, batch[i].packets,
++					  batch[i].bytes);
+ 		if (netif_tx_queue_stopped(txq)) {
+ 			atomic_inc(&qdma->tx_path_stats.done_wake_queue);
+ 			netif_tx_wake_queue(txq);
+ 		}
+-
+-		dev_kfree_skb_any(skb);
+ 	}
+ 
+ 	if (done) {
+@@ -1041,8 +1096,6 @@
+ 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
+ 
+ 	en75_wreg(0U, &qdma->regs->rx_int_delay);
+-    /* Disable bootloader-inherited CPU RX protection limit. */
+-    en75_wreg(0U, &qdma->regs->cpu_rx_limit);
+ 
+ 	struct qregs_tx_congest_cfg cngst_cfg = {0};
+ 	set_qregs_tx_congest_cfg_tail_drop_en(&cngst_cfg, true);

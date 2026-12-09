@@ -1,0 +1,56 @@
+Fix EcoNet TX error handling and SKB ownership.
+
+Preserve the skb when returning NETDEV_TX_BUSY, and propagate
+DMA mapping failures as negative errors.
+
+---
+--- a/econet_port.c
++++ b/econet_port.c
+@@ -211,6 +211,12 @@
+ 
+ 	if (ret < 0) {
+ 		netdev_tx_completed_queue(txq, 1, len);
++
++		if (ret == -EBUSY) {
++			netif_tx_stop_queue(txq);
++			return NETDEV_TX_BUSY;
++		}
++
+ 		goto error;
+ 	}
+ 
+@@ -222,11 +228,6 @@
+ error:
+ 	dev_kfree_skb_any(skb);
+ 	dev->stats.tx_dropped++;
+-
+-	if (ret == -EBUSY) {
+-		netif_tx_stop_queue(txq);
+-		return NETDEV_TX_BUSY;
+-	}
+ 
+ 	return NETDEV_TX_OK;
+ }
+--- a/econet_qdma.c
++++ b/econet_qdma.c
+@@ -533,8 +533,6 @@
+ 	u16 index, next_index;
+ 	struct desc *desc;
+ 	dma_addr_t addr;
+-	int ret;
+-
+ 	guard(spinlock_bh)(&q->lock_bh);
+ 
+ 	index = q->freelist_head;
+@@ -547,9 +545,8 @@
+ 		return -EBUSY;
+ 
+ 	addr = dma_map_single(qdma->dev, skb->data, len, DMA_TO_DEVICE);
+-	ret = dma_mapping_error(qdma->dev, addr);
+-	if (unlikely(ret))
+-		return ret;
++	if (unlikely(dma_mapping_error(qdma->dev, addr)))
++		return -ENOMEM;
+ 
+ 	desc = &q->desc[index];
+ 	WRITE_ONCE(desc->pkt_addr, addr);

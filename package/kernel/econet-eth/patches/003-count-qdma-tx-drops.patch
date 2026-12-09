@@ -1,0 +1,63 @@
+Count EcoNet QDMA hardware-discarded TX completions for diagnosis.
+
+Read /sys/kernel/debug/econet_eth/qdma0/tx_desc_dropped.
+This does not modify traffic handling, BQL, interrupts or the hardware congestion policy.
+Testing-only instrumentation; not a throughput fix.
+
+---
+--- a/econet_eth.h
++++ b/econet_eth.h
+@@ -140,6 +140,8 @@
+ 
+ struct en75_debug_qdma_conf {
+ 	struct qregs __iomem			*regs;
++	/* Diagnostic counter: TX completion descriptors flagged DROPPED */
++	u32					*tx_desc_dropped;
+ 	struct fwdesc				*hwf_desc;
+ 	struct en75_debug_qdma_chain_conf	chains[QDMA_NUM_CHAINS];
+ 	struct en75_debug_qdma_irq_conf		irqs[QDMA_NUM_IRQS];
+--- a/econet_qdma.c
++++ b/econet_qdma.c
+@@ -104,6 +104,9 @@
+ 	struct en75_q_tx 		q_tx[QDMA_NUM_CHAINS];
+ 	struct en75_q_rx 		q_rx[QDMA_NUM_CHAINS];
+ 
++	/* Count hardware-marked TX discards, from the single TX NAPI. */
++	u32				tx_desc_dropped;
++
+ 	/* Not modified after init */
+ 	struct en75_eth 		*eth;
+ 	struct device 			*dev;
+@@ -478,6 +481,11 @@
+ 				 !is_desc_info_dropped(&desc.info)))
+ 			continue;
+ 
++		/* A dropped TX descriptor was accepted by QDMA but
++		 * not delivered; counting it doesn't change DMA handling. */
++		if (is_desc_info_dropped(&desc.info))
++			qdma->tx_desc_dropped++;
++
+ 		e = &q->entry[index];
+ 		skb = e->skb;
+ 
+@@ -1149,6 +1157,7 @@
+ 		return qdma;
+ 
+ 	debug->regs = qdma_regs;
++	debug->tx_desc_dropped = &qdma->tx_desc_dropped;
+ 	debug->hwf_desc = qdma->hwf_desc;
+ 	BUILD_BUG_ON(ARRAY_SIZE(qdma->q_rx) != ARRAY_SIZE(debug->chains));
+ 	BUILD_BUG_ON(ARRAY_SIZE(qdma->q_tx) != ARRAY_SIZE(debug->chains));
+--- a/econet_eth_debug.c
++++ b/econet_eth_debug.c
+@@ -531,6 +531,10 @@
+ {
+ 	struct en75_debug_qdma_conf *config = qdma_debug->config;
+ 
++	if (config->tx_desc_dropped)
++		debugfs_create_u32("tx_desc_dropped", 0444, qdma_debug->dir,
++				   config->tx_desc_dropped);
++
+ 	BUILD_BUG_ON(ARRAY_SIZE(qdma_debug->chains) != ARRAY_SIZE(config->chains));
+ 	for (int i = 0; i < ARRAY_SIZE(qdma_debug->chains); i++) {
+ 		char filename[16] = {0};

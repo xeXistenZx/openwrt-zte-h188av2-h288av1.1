@@ -1,0 +1,33 @@
+Experimental: enable vendor-style dynamic congestion update sources.
+
+This is an A/B diagnostic change, not a throughput fix.
+Keep all existing total/channel/queue threshold registers unchanged.
+The prior baseline cfg was c0000000; expected cfg becomes e00700fa.
+
+---
+--- a/econet_qdma.c
++++ b/econet_qdma.c
+@@ -923,10 +923,23 @@
+ 	en75_wreg(0U, &qdma->regs->rx_int_delay);
+ 
+ 	struct qregs_tx_congest_cfg cngst_cfg = {0};
+ 	set_qregs_tx_congest_cfg_tail_drop_en(&cngst_cfg, true);
+ 	set_qregs_tx_congest_cfg_dei_drop_en(&cngst_cfg, true);
++
++	/*
++	 * Diagnostic A/B test: enable the dynamic congestion engine and
++	 * update triggers present in the vendor QDMA initialization.
++	 * Deliberately keep existing threshold registers unchanged to isolate
++	 * this control change; this is NOT full vendor configuration parity.
++	 */
++	set_qregs_tx_congest_cfg_dyncong_en(&cngst_cfg, true);
++	set_qregs_tx_congest_cfg_dyncong_upd_wrr(&cngst_cfg, true);
++	set_qregs_tx_congest_cfg_dyncong_upd_txrx(&cngst_cfg, true);
++	set_qregs_tx_congest_cfg_dyncong_upd_tick(&cngst_cfg, true);
++	cngst_cfg.dyncong_tick = 250;
++
+ 	en75_wreg(cngst_cfg, &qdma->regs->tx_congest_cfg);
+ 
+ 	return 0;
+ }
+ 

@@ -1,0 +1,11 @@
+CONFIG_TARGET_econet=y
+CONFIG_TARGET_econet_en751627=y
+CONFIG_TARGET_econet_en751627_DEVICE_zte_h188a-v2=y
+# CONFIG_PACKAGE_hostapd-common is not set
+# CONFIG_PACKAGE_kmod-econet-eth is not set
+# CONFIG_PACKAGE_ucode-mod-nl80211 is not set
+# CONFIG_PACKAGE_ucode-mod-rtnl is not set
+# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
+CONFIG_TARGET_INITRAMFS_COMPRESSION_NONE=y
+CONFIG_TARGET_ROOTFS_INITRAMFS=y
+# CONFIG_TARGET_ROOTFS_SQUASHFS is not set

@@ -1,0 +1,5 @@
+src-git packages https://git.openwrt.org/feed/packages.git^a42d01eebb2dc8202e605ad688ac77f867dc0486
+src-git luci https://git.openwrt.org/project/luci.git^f7675c07caf6b129cb8fedb5b683550422978e31
+src-git routing https://git.openwrt.org/feed/routing.git^ea8633da9c461a9bdc62a0323439d31180762e03
+src-git telephony https://git.openwrt.org/feed/telephony.git^06feffc2c154993f555b43756ef7db6dd7e58225
+src-git video https://github.com/openwrt/video.git^6a3b5fd6e963f41caa73ef4f691e156d467e2894

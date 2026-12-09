@@ -1,0 +1,256 @@
+--- a/econet_qdma.c
++++ b/econet_qdma.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <linux/spinlock.h>
++#include <linux/hrtimer.h>
+ #include <linux/netdevice.h>
+ #include <net/page_pool/helpers.h>
+ #include <linux/skbuff.h>
+@@ -37,6 +38,8 @@
+ 	int				buf_size;
+ 	struct napi_struct		napi;
+ 	struct page_pool		*page_pool;
++	/* Experimental, conditionally scheduled RX interrupt watchdog. */
++	struct hrtimer			kick;
+ };
+ 
+ /* The non-dma part of TX packet descriptor */
+@@ -59,6 +62,9 @@
+ 	u16				freelist_head;
+ 	u16				freelist_tail;
+ 
++	/* Packets submitted but not yet completed. */
++	atomic_t			inflight;
++
+ 	/* Not modified after init */
+ 	struct en75_qdma		*qdma;
+ 	struct qchain_regs __iomem	*qchain_regs;
+@@ -85,6 +91,9 @@
+ 	u32 				*q;
+ 	struct qregs_doneq __iomem	*regs;
+ 
++	/* Independently scheduled TX completion polling */
++	struct hrtimer			kick;
++
+ 	/* Not modified after init */
+ 	struct en75_qdma 		*qdma;
+ 	int 				size;
+@@ -429,6 +438,58 @@
+ #define IRQ_RING_IDX_MASK		GENMASK(20, 16)
+ #define IRQ_DESC_IDX_MASK		GENMASK(15, 0)
+ 
++/* The EN751221 TX-done IRQ can be delayed/missed. Independently kick NAPI
++ * shortly after TX submission; continue while hardware TX remains in flight.
++ */
++#define EN75_TX_DONE_KICK_NS 150000
++static enum hrtimer_restart en75_tx_done_kick(struct hrtimer *t)
++{
++	struct en75_tx_doneq *done_q =
++		container_of(t, struct en75_tx_doneq, kick);
++
++	napi_schedule(&done_q->napi);
++	return HRTIMER_NORESTART;
++}
++
++static void en75_tx_done_kick_arm(struct en75_tx_doneq *done_q)
++{
++	if (!hrtimer_is_queued(&done_q->kick))
++		hrtimer_start(&done_q->kick,
++			      ns_to_ktime(EN75_TX_DONE_KICK_NS),
++			      HRTIMER_MODE_REL);
++}
++
++/* QDMA RX-DONE interrupts may not be delivered until the next jiffy.
++ * Poll for *pending* RX descriptors once per millisecond to recover missing
++ * IRQs, but do not schedule NAPI for an empty RX ring.
++ * Adapted from EmreYavuzalp/econet_eth PR #15.
++ */
++#define EN75_RX_KICK_NS	1000000
++
++static enum hrtimer_restart en75_rx_kick(struct hrtimer *t)
++{
++	struct en75_q_rx *q = container_of(t, struct en75_q_rx, kick);
++	struct en75_qdma *qdma = q->qdma;
++	u16 cpu_i;
++
++	if (!READ_ONCE(qdma->users) || READ_ONCE(qdma->destroying))
++		return HRTIMER_NORESTART;
++
++	cpu_i = READ_ONCE(q->cpu_i);
++	if (en75_rreg(&q->qchain_regs->rx_hwi) !=
++	    (cpu_i + 1) % q->ndesc)
++		napi_schedule(&q->napi);
++
++	hrtimer_forward_now(t, ns_to_ktime(EN75_RX_KICK_NS));
++	return HRTIMER_RESTART;
++}
++
++static void en75_rx_kick_start(struct en75_q_rx *q)
++{
++	hrtimer_start(&q->kick, ns_to_ktime(EN75_RX_KICK_NS),
++		      HRTIMER_MODE_REL);
++}
++
+ static int en75_poll_tx_complete(struct napi_struct *napi, int budget)
+ {
+ 	struct qregs_doneq_state state;
+@@ -515,6 +576,7 @@
+ 		e->freelist_next = 0xffff;
+ 		q->entry[q->freelist_tail].freelist_next = index;
+ 		q->freelist_tail = index;
++		atomic_dec(&q->inflight);
+ 
+ 		txq = netdev_get_tx_queue(skb->dev,
+ 					  skb_get_queue_mapping(skb));
+@@ -543,8 +605,23 @@
+ 		union irq_bit b = en751221_irq_bit(purpose);
+ 
+ 		en75_qdma_set_irqmask(qdma, b, true);
++		/* Re-check after unmasking: TX-done IRQ is edge-like. */
++		state = en75_rreg(&done_q->regs->state);
++		if (get_qregs_doneq_state_length(&state) > 0)
++			napi_schedule(napi);
+ 	}
+ 
++	/* Continue polling while any hardware TX descriptors remain. */
++	{
++		int i;
++
++		for (i = 0; i < ARRAY_SIZE(qdma->q_tx); i++) {
++			if (atomic_read(&qdma->q_tx[i].inflight) > 0) {
++				en75_tx_done_kick_arm(done_q);
++				break;
++			}
++		}
++	}
+ 	return done;
+ }
+ 
+@@ -596,6 +673,8 @@
+ 	skb_tx_timestamp(skb);
+ 
+ 	en75_wreg((u32)next_index, &q->qchain_regs->tx_cpui);
++	atomic_inc(&q->inflight);
++	en75_tx_done_kick_arm(&qdma->q_tx_done[0]);
+ 	atomic_inc(&qdma->tx_path_stats.xmit_submitted);
+ 
+ 	if (q->debug_tx_cnt) {
+@@ -662,6 +741,8 @@
+ 	memset(q->desc, 0, sizeof(*q->desc));
+ 
+ 	netif_napi_add(qdma->napi_dev, &q->napi, en75_qdma_rx_napi_poll);
++	hrtimer_setup(&q->kick, en75_rx_kick,
++		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	en75_wreg(dma_addr, &q->qchain_regs->rxbase);
+ 	
+@@ -738,6 +819,8 @@
+ {
+ 	dma_addr_t dma_addr;
+ 
++	hrtimer_setup(&done_q->kick, en75_tx_done_kick,
++		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	netif_napi_add_tx(qdma->napi_dev, &done_q->napi,
+ 			  en75_poll_tx_complete);
+ 	done_q->q = dmam_alloc_coherent(qdma->dev, size * sizeof(u32),
+@@ -755,6 +838,7 @@
+ 	set_qregs_doneq_cfg_size(&cfg, size);
+ 	set_qregs_doneq_cfg_int_threshold(&cfg, 1);
+ 	en75_wreg(cfg, &qdma->regs->done_queue.config);
++	en75_wreg(1U, &qdma->regs->done_queue.wait_time);
+ 
+ 	return 0;
+ }
+@@ -767,6 +851,7 @@
+ 
+ 	spin_lock_init(&q->lock_bh);
+ 	q->ndesc = size;
++	atomic_set(&q->inflight, 0);
+ 	q->qdma = qdma;
+ 	q->qchain_regs = (qid == 0) ?
+ 			 &qdma->regs->qchain0 :
+@@ -956,6 +1041,8 @@
+ 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
+ 
+ 	en75_wreg(0U, &qdma->regs->rx_int_delay);
++    /* Disable bootloader-inherited CPU RX protection limit. */
++    en75_wreg(0U, &qdma->regs->cpu_rx_limit);
+ 
+ 	struct qregs_tx_congest_cfg cngst_cfg = {0};
+ 	set_qregs_tx_congest_cfg_tail_drop_en(&cngst_cfg, true);
+@@ -1057,15 +1144,24 @@
+ 
+ 	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++) {
+ 		struct en75_q_rx *q = &qdma->q_rx[i];
+-		en75_qdma_destroy_rxq_locked(q);
+-		netif_napi_del(&q->napi);
++		/* Guard partial initialisation: napi.dev is only set after
++		 * netif_napi_add(), when kick has also been initialised. */
++		if (q->napi.dev) {
++			hrtimer_cancel(&q->kick);
++			en75_qdma_destroy_rxq_locked(q);
++			netif_napi_del(&q->napi);
++		} else {
++			en75_qdma_destroy_rxq_locked(q);
++		}
+ 	}
+ 
+ 	for (i = 0; i < ARRAY_SIZE(qdma->q_tx_done); i++) {
+ 		struct en75_tx_doneq *q = &qdma->q_tx_done[i];
+ 
+-		if (q->napi.dev)
++		if (q->napi.dev) {
++			hrtimer_cancel(&q->kick);
+ 			netif_napi_del(&q->napi);
++		}
+ 	}
+ 
+ 	if (qdma->napi_dev)
+@@ -1098,8 +1194,10 @@
+ 	set_qregs_qcfg_tx_dma_en(&qcfg, true);
+ 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
+ 
+-	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++)
++	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++) {
+ 		napi_enable(&qdma->q_rx[i].napi);
++		en75_rx_kick_start(&qdma->q_rx[i]);
++	}
+ 
+ 	for (i = 0; i < ARRAY_SIZE(qdma->q_tx_done); i++)
+ 		napi_enable(&qdma->q_tx_done[i].napi);
+@@ -1122,11 +1220,15 @@
+ 	set_qregs_qcfg_tx_dma_en(&qcfg, false);
+ 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
+ 
+-	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++)
++	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++) {
++		hrtimer_cancel(&qdma->q_rx[i].kick);
+ 		napi_disable(&qdma->q_rx[i].napi);
++	}
+ 
+-	for (i = 0; i < ARRAY_SIZE(qdma->q_tx_done); i++)
++	for (i = 0; i < ARRAY_SIZE(qdma->q_tx_done); i++) {
++		hrtimer_cancel(&qdma->q_tx_done[i].kick);
+ 		napi_disable(&qdma->q_tx_done[i].napi);
++	}
+ 
+ 	for (i = 0; i < ARRAY_SIZE(qdma->q_tx); i++) {
+ 		struct en75_q_tx *q = &qdma->q_tx[i];
+@@ -1148,6 +1250,7 @@
+ 			q->entry[q->freelist_tail].freelist_next = j;
+ 			q->freelist_tail = j;
+ 		}
++		atomic_set(&q->inflight, 0);
+ 	}
+ 
+ 	if (qdma->destroying)
+@@ -1184,7 +1287,7 @@
+ 	if (!qdma->napi_dev)
+ 		return ERR_PTR(-ENOMEM);
+ 
+-	qdma->napi_dev->threaded = true;
++	qdma->napi_dev->threaded = false;
+ 	snprintf(qdma->napi_dev->name, sizeof qdma->napi_dev->name, "qdma%d_eth", id);
+ 
+ 	err = en75_init(eth->dev, qdma, irqs, num_irqs);
