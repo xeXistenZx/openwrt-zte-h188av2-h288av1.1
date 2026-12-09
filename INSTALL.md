@@ -2,44 +2,65 @@
 
 [العربية](INSTALL.ar.md) | [Home](README.md)
 
-## Before starting
+## Compatibility
 
-This experimental release is for RAM boot only.
-Do not flash the initramfs to NAND.
+Tested on two WE Egypt ZTE H188A V2 routers with:
 
-Use only the verified WE H188A V2 hardware and
-matching bootloader described in README.md.
+    EN751627 at Wed Jul 29 18:29:54 CST 2020
+    version 1.1 free bootbase
 
-Download the v0.1 files from GitHub Releases.
+Other bootloader builds and H288A compatibility
+remain unverified.
 
-Verify their integrity:
+## Requirements
+
+- Compatible H188A V2 router.
+- Suitable TTL UART adapter.
+- Serial terminal with XMODEM support.
+- Authorized access to the bootloader console.
+
+Serial settings: 115200 baud, 8N1.
+
+## Downloads
+
+Download the files from the
+[v0.1 release](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.1).
+
+| File | Purpose |
+|---|---|
+| h188a-ram02-read-dump-jump.bin | Experimental RAM modification |
+| h188a-ram03-return.bin | Minimal execution-and-return test |
+| openwrt-econet-en751627-zte_h188a-v2-initramfs-kernel.bin | OpenWrt RAM image |
+| SHA256SUMS | File integrity verification |
+
+Verify the downloaded files:
 
     sha256sum -c SHA256SUMS
 
-## Boot procedure
+## Bootloader research
 
-Connect the UART adapter and enter the stock
-bootloader console using your authorized boot password.
+Read [our bootloader investigation](BOOTLOADER.md)
+to understand the experimental RAM-boot approach
+and its compatibility limitations.
 
-The release uses a temporary RAM command-table patch
-to enable memory inspection and execution.
+The bootloader's XMODEM receiver may report
+"received error" despite successful transfer.
+This message alone does not establish whether
+a transfer succeeded or failed.
 
-Follow the bootloader research documentation for
-compatibility checks before attempting RAM boot.
+## Expected result
 
-An XMODEM transfer may report "received error"
-despite transferring data successfully.
-
-The expected successful result is:
+A successful boot reaches the OpenWrt console:
 
     root@OpenWrt:~#
 
-## Returning to stock firmware
+Ethernet and Wi-Fi are not enabled in v0.1.
+
+## Returning to stock
 
 Power-cycle the router and allow normal boot.
 
-This release does not install OpenWrt permanently.
-Ethernet and Wi-Fi are not yet supported.
+This experimental image is not intended for
+permanent installation.
 
-RAM-only operation reduces flashing risks but does
-not guarantee that every incompatible patch is safe.
+Do not flash the initramfs to NAND or use sysupgrade.
