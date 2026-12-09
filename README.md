@@ -31,7 +31,7 @@ Not yet supported:
 
 - [RAM boot](INSTALL.md)
 - [Bootloader discoveries](BOOTLOADER.md)
-- [Building from source](BUILD.md)
+- [Building from source](openwrt/README.md)
 
 ## Roadmap
 
@@ -52,3 +52,20 @@ initramfs, experimental bootloader research files
 and SHA-256 checksums.
 
 [Complete OpenWrt source](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/tree/source-v0.1)
+
+## Licence and contributions
+
+This is an open-source community project.
+
+Our original contributions are licensed under
+GPL-2.0-only, unless otherwise specified.
+Existing third-party licences remain applicable.
+
+Everyone is welcome to use, study, reproduce,
+modify and improve our work.
+
+We encourage everyone to share their discoveries
+and improvements openly for the benefit of the
+wider community.
+
+Let's bring new life to old hardware together.
