@@ -42,3 +42,13 @@ Not yet supported:
 Community contributions are welcome.
 
 This is an independent experimental project.
+
+## Downloads
+
+[v0.1 experimental release](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.1)
+
+The release includes the first tested OpenWrt
+initramfs, experimental bootloader research files
+and SHA-256 checksums.
+
+[Complete OpenWrt source](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/tree/source-v0.1)

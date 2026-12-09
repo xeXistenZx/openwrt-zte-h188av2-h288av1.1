@@ -22,3 +22,26 @@ Build output:
 
 The released image was tested on two physical devices.
 An independent clean rebuild has not yet been verified.
+
+## Device-specific changes
+
+The H188A-specific changes are also available as
+a compact reference patch in the main branch:
+
+- source/h188a-v0.1.patch
+- source/h188a-v0.1.config
+- source/feeds-v0.1.conf
+
+The device tree describes the H188A V2 hardware
+and disables the SPI controller for RAM-only
+development.
+
+The image profile produces a kernel with an
+appended device tree and an initramfs.
+
+The full source branch already incorporates
+these changes. Do not apply the patch again
+when building that branch.
+
+This configuration is intended for further
+development, not permanent flash installation.
