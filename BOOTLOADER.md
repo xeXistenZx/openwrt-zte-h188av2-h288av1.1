@@ -237,10 +237,9 @@ The screenshot shows our experimental OpenWrt image
 running on the H188A V2, including the recognised
 board name and MIPS 1004Kc processor.
 
-## Related research
+## Original bootloader console
 
-![H168N V3.5 original Linux shell](images/Openwrt1_H168N.webp)
+![H188A bootloader](images/h188a_bootloader.webp)
 
-This screenshot illustrates Linux shell access on
-the H168N V3.5 from our related development project.
-It is not an H188A screenshot.
+The original restricted command menu and XMODEM transfer
+message observed during our investigation.
