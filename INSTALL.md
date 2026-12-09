@@ -64,3 +64,17 @@ This experimental image is not intended for
 permanent installation.
 
 Do not flash the initramfs to NAND or use sysupgrade.
+
+## Successful boot example
+
+![OpenWrt running on H188A V2](images/H188a_openwrt_test.webp)
+
+The released initramfs is 5,634,854 bytes.
+
+XMODEM-128 was used in the successful hardware tests.
+
+The experimental return-test binary is not a
+firmware image and does not write a memory marker.
+
+Always verify compatibility and file integrity
+before experimenting with the release.

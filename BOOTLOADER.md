@@ -202,3 +202,45 @@ here will also help other embedded Linux projects.
 
 Original proprietary firmware dumps are not
 distributed by this project.
+
+## Experimental patch development
+
+Our initial obstacle was that the stock bootloader
+did not expose the memory inspection and execution
+functionality required for OpenWrt development.
+
+Analysis of the decompressed Stage 2 binary revealed
+that these functions were already present internally.
+
+Our 128-byte experimental RAM modification changed
+six 32-bit words across three command-table entries.
+
+This allowed us to investigate existing functionality
+without adding new permanent bootloader functions.
+
+The separate 128-byte return-test program was designed
+to test execution and return to the bootloader.
+
+XMODEM transfers sometimes reported "received error",
+but subsequent hardware experiments demonstrated
+successful data transfer and execution.
+
+The first OpenWrt image was 5,634,854 bytes (0x55FB26).
+
+No permanent NAND modification was performed.
+
+## Successful OpenWrt boot
+
+![H188A V2 running OpenWrt](images/H188a_openwrt_test.webp)
+
+The screenshot shows our experimental OpenWrt image
+running on the H188A V2, including the recognised
+board name and MIPS 1004Kc processor.
+
+## Related research
+
+![H168N V3.5 original Linux shell](images/Openwrt1_H168N.webp)
+
+This screenshot illustrates Linux shell access on
+the H168N V3.5 from our related development project.
+It is not an H188A screenshot.
