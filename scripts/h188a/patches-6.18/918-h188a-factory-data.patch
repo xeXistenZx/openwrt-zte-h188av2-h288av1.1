@@ -1,0 +1,433 @@
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -9,6 +9,8 @@
+ 
+ #define pr_fmt(fmt)	"spi-nand: " fmt
+ 
++#include <linux/etherdevice.h>
++#include <linux/mutex.h>
+ #include <linux/device.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
+@@ -1453,6 +1455,399 @@
+ 	return -ENOTSUPP;
+ }
+ 
++/* RAM-only diagnostic. Check fixed physical pages against the saved bootloader. */
++static int h188a_check_page(struct spinand_device *spinand, u32 row, u32 expected)
++{
++	struct device *dev = &spinand->spimem->spi->dev;
++	struct spi_mem_op load = SPINAND_PAGE_READ_1S_1S_0_OP(row);
++	u32 crc = ~0U;
++	u8 *buf, status;
++	int ret, col, i, bit;
++
++	ret = spi_mem_exec_op(spinand->spimem, &load);
++	if (ret)
++		return ret;
++	ret = spinand_wait(spinand, 100, 20, &status);
++	if (ret)
++		return ret;
++	dev_info(dev, "NAND-RO-04 page %u after load C0=%02x\n", row, status);
++	if (status)
++		return -EIO;
++
++	buf = kmalloc(32, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	for (col = 0; col < 2048; col += 32) {
++		struct spi_mem_op read_op =
++			SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(col, 1, buf, 32, 0);
++
++		ret = spi_mem_exec_op(spinand->spimem, &read_op);
++		if (ret)
++			goto out;
++		for (i = 0; i < 32; i++) {
++			crc ^= buf[i];
++			for (bit = 0; bit < 8; bit++)
++				crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320U : 0);
++		}
++	}
++	crc = ~crc;
++	dev_info(dev, "NAND-RO-04 page %u CRC32=%08x expected=%08x\n",
++		 row, crc, expected);
++	ret = crc == expected ? 0 : -EBADMSG;
++out:
++	kfree(buf);
++	return ret;
++}
++
++static int h188a_check_samples(struct spinand_device *spinand)
++{
++	static const struct {
++		u32 row;
++		u32 crc;
++	} samples[] = {
++		{ 0, 0x2cfb05c6 }, { 1, 0x2579b2c7 }, { 2, 0xcfa5e201 },
++		{ 3, 0xb1b84623 }, { 16, 0x51dc339d }, { 32, 0xcdd37f69 },
++		{ 63, 0xc940f498 }, { 64, 0x3f55d17f }, { 127, 0x3f55d17f },
++	};
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(samples); i++) {
++		ret = h188a_check_page(spinand, samples[i].row, samples[i].crc);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++/* Inspect candidate metadata only. Never install a translation or expose MTD. */
++static void h188a_table_info(struct device *dev, unsigned int block, const u8 *p)
++{
++	unsigned int i, n, sum, early = 0;
++
++	if (!memcmp(p, "RAWB", 4)) {
++		n = p[9];
++		sum = p[8] + n;
++		for (i = 0; i < 2000; i++) {
++			sum += p[12 + i];
++			if (i == 499 || i == 1999)
++				dev_info(dev, "NAND-RO-06 block=%u RAWB v=%u n=%u slots=%u checksum=%u\n",
++					 block, p[8], n, (i + 1) / 2,
++					 (unsigned int)(!p[4] && !p[5] &&
++					 (p[6] * 256 + p[7]) == (sum & 0xffff)));
++		}
++		if (p[8] != 1)
++			return;
++		for (i = 0; i < n; i++) {
++			unsigned int b = 256 * p[12 + 2*i] + p[13 + 2*i];
++
++			if (b <= 2)
++				early |= 1U << b;
++		}
++		dev_info(dev, "NAND-RO-06 block=%u RAWB candidate early_mask=%x\n", block, early);
++	} else if (!memcmp(p, "BMT", 3)) {
++		n = p[5];
++		sum = p[3] + n;
++		for (i = 0; i < 4 * n; i++)
++			sum += p[20 + i];
++		dev_info(dev, "NAND-RO-06 block=%u BMT v=%u n=%u checksum=%u\n",
++			 block, p[3], n, (unsigned int)((sum & 255) == p[6]));
++		if (p[3] != 1 || (sum & 255) != p[6])
++			return;
++		for (i = 0; i < n; i++) {
++			const u8 *e = p + 20 + 4*i;
++			unsigned int from = 256 * e[0] + e[1];
++
++			if (from <= 2)
++				early |= 1U << from;
++		}
++		dev_info(dev, "NAND-RO-06 block=%u BMT candidate early_mask=%x\n", block, early);
++	}
++}
++
++/* Only accept this unit's observed table shape. No translation or MTD. */
++static bool h188a_expected_table(unsigned int block, const u8 *p)
++{
++	unsigned int i, bad, sum;
++
++	if (block == 1023)
++		return !memcmp(p, "BMT", 3) && p[3] == 1 && !p[5] && p[6] == 1;
++	if (block != 943 || memcmp(p, "RAWB", 4) || p[8] != 1 || p[9] != 1)
++		return false;
++	bad = 256 * p[12] + p[13];
++	sum = 2;
++	for (i = 12; i < 512; i++)
++		sum += p[i];
++	return bad > 2 && bad < 943 && !p[4] && !p[5] &&
++	       (unsigned int)(256 * p[6] + p[7]) == (sum & 0xffff);
++}
++
++/* H188A V2 pilot. Built-in storage backs the live OF properties.
++ * The USB bootstrap checks both properties before loading mt76.
++ */
++#if !IS_BUILTIN(CONFIG_MTD_SPI_NAND) || !IS_ENABLED(CONFIG_OF)
++#error "FACTORY-07 requires built-in SPI NAND and OF"
++#endif
++static DEFINE_MUTEX(h188a_lock);
++static u8 h188a_bytes[1024 + 512];
++static bool h188a_published;
++static struct property h188a_props[] = {
++	{ .name = "mediatek,eeprom-data", .length = 1024, .value = h188a_bytes },
++	{ .name = "mediatek,eeprom-data", .length = 512, .value = h188a_bytes + 1024 },
++};
++
++static int h188a_publish(void)
++{
++	struct device_node *a, *b;
++	int ret = -EINVAL;
++
++	if (!of_machine_is_compatible("zte,h188a-v2"))
++		return -ENODEV;
++	a = of_find_node_by_path("/pcie@1fb81000/pcie@0,0/wifi@0,0");
++	b = of_find_node_by_path("/pcie@1fb83000/pcie@1,0/wifi@0,0");
++	if (!a || !b || !of_device_is_compatible(a, "mediatek,mt76") ||
++	    !of_device_is_compatible(b, "mediatek,mt76") ||
++	    of_find_property(a, "mediatek,eeprom-data", NULL) ||
++	    of_find_property(b, "mediatek,eeprom-data", NULL))
++		goto out;
++	ret = of_add_property(a, &h188a_props[0]);
++	if (ret)
++		goto out;
++	/* Property objects may stay on OF's dead list after removal. */
++	h188a_published = true;
++	ret = of_add_property(b, &h188a_props[1]);
++	if (ret)
++		of_remove_property(a, &h188a_props[0]);
++out:
++	of_node_put(a);
++	of_node_put(b);
++	return ret;
++}
++
++static int h188a_snapshot(struct spinand_device *spinand, u8 *buf)
++{
++	struct device *dev = &spinand->spimem->spi->dev;
++	unsigned int pass, part, col;
++	int ret = -EALREADY;
++
++	mutex_lock(&h188a_lock);
++	if (h188a_published)
++		goto out;
++	for (pass = 0; pass < 2; pass++) {
++		for (part = 0; part < 2; part++) {
++			unsigned int row = part ? 138 : 130;
++			unsigned int len = part ? 512 : 1024;
++			u8 *dst = h188a_bytes + (part ? 1024 : 0);
++			struct spi_mem_op load = SPINAND_PAGE_READ_1S_1S_0_OP(row);
++			u8 status;
++
++			ret = spi_mem_exec_op(spinand->spimem, &load);
++			if (ret)
++				goto fail;
++			ret = spinand_wait(spinand, 100, 20, &status);
++			if (ret)
++				goto fail;
++			if (status) {
++				ret = -EIO;
++				goto fail;
++			}
++			for (col = 0; col < len; col += 32) {
++				struct spi_mem_op op =
++					SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(col, 1, buf + col, 32, 0);
++
++				ret = spi_mem_exec_op(spinand->spimem, &op);
++				if (ret)
++					goto fail;
++			}
++			/* Match the little-endian signatures on this unit. */
++			if (buf[10] != (part ? 0x12 : 0x03) || buf[11] != 0x76 ||
++			    memcmp(buf + 10, buf + 18, 2) ||
++			    (part && (buf[0] != 0x62 || buf[1] != 0x76)) ||
++			    (pass && memcmp(dst, buf, len))) {
++				ret = -EBADMSG;
++				goto fail;
++			}
++			if (!pass)
++				memcpy(dst, buf, len);
++		}
++	}
++	if (h188a_bytes[0] != 0x92 || h188a_bytes[1] != 0x75 ||
++	    h188a_bytes[52] != 0x22 || !is_valid_ether_addr(h188a_bytes + 4) ||
++	    h188a_bytes[12] != 0xc3 || h188a_bytes[13] != 0x14 ||
++	    h188a_bytes[1036] != 0xc3 || h188a_bytes[1037] != 0x14) {
++		ret = -EBADMSG;
++		goto fail;
++	}
++	ret = h188a_publish();
++	if (ret)
++		goto fail;
++	dev_info(dev, "FACTORY-07 live EEPROMs 1024+512 ready, 5G MAC valid=%u\n",
++		 (unsigned int)is_valid_ether_addr(h188a_bytes + 1028));
++	goto out;
++fail:
++	if (!h188a_published)
++		memzero_explicit(h188a_bytes, sizeof(h188a_bytes));
++out:
++	mutex_unlock(&h188a_lock);
++	return ret;
++}
++
++/* H188A V2 pilot policy: use the label as the GMAC0 base only.
++ * RAWB/BMT and both Wi-Fi records have already passed the pilot gates.
++ * Read just the first 32 bytes of row 192 twice. No TAG data export.
++ */
++static u8 h188a_gmac[6] __aligned(2);
++static struct property h188a_gmac_prop = {
++	.name = "local-mac-address", .length = 6, .value = h188a_gmac,
++};
++
++static int h188a_eth09(struct spinand_device *spinand, u8 *buf)
++{
++	struct device_node *np;
++	unsigned int pass;
++	int ret = -EINVAL;
++
++	np = of_find_node_by_path("/ethernet@1fb50000/mac@0");
++	if (!np)
++		return -ENODEV;
++	if (!of_device_is_compatible(np, "econet,eth-mac") ||
++	    !of_device_is_available(np) ||
++	    of_find_property(np, "mac-address", NULL) ||
++	    of_find_property(np, "local-mac-address", NULL) ||
++	    of_find_property(np, "address", NULL))
++		goto out;
++
++	for (pass = 0; pass < 2; pass++) {
++		struct spi_mem_op load = SPINAND_PAGE_READ_1S_1S_0_OP(192);
++		struct spi_mem_op op =
++			SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(0, 1, buf, 32, 0);
++		u8 status;
++
++		ret = spi_mem_exec_op(spinand->spimem, &load);
++		if (ret)
++			goto out;
++		ret = spinand_wait(spinand, 100, 20, &status);
++		if (ret)
++			goto out;
++		if (status) {
++			ret = -EIO;
++			goto out;
++		}
++		ret = spi_mem_exec_op(spinand->spimem, &op);
++		if (ret)
++			goto out;
++		if (!is_valid_ether_addr(buf + 20) ||
++		    !memcmp(buf + 20, h188a_bytes + 4, 6) ||
++		    !memcmp(buf + 20, h188a_bytes + 1028, 6) ||
++		    (pass && memcmp(buf + 20, h188a_gmac, 6))) {
++			ret = -EBADMSG;
++			goto out;
++		}
++		if (!pass)
++			memcpy(h188a_gmac, buf + 20, 6);
++	}
++	ret = of_add_property(np, &h188a_gmac_prop);
++out:
++	memzero_explicit(buf, 32);
++	of_node_put(np);
++	return ret;
++}
++
++static int h188a_tail_probe(struct spinand_device *spinand)
++{
++	struct device *dev = &spinand->spimem->spi->dev;
++	unsigned int block, col, hits = 0, valid = 0;
++	bool tag_ok = false;
++	u8 *buf, status;
++	int ret = 0;
++
++	buf = kmalloc(2048, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	for (block = 1023; block >= 943; block--) {
++		struct spi_mem_op load = SPINAND_PAGE_READ_1S_1S_0_OP(block * 64);
++
++		ret = spi_mem_exec_op(spinand->spimem, &load);
++		if (ret)
++			break;
++		ret = spinand_wait(spinand, 100, 20, &status);
++		if (ret)
++			break;
++		if (status || block == 1023 || block == 943)
++			dev_info(dev, "NAND-RO-06 block=%u C0=%02x\n", block, status);
++		if (status) {
++			ret = -EIO;
++			break;
++		}
++		for (col = 0; col < 2048; col += 32) {
++			struct spi_mem_op op =
++				SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(col, 1, buf + col, 32, 0);
++
++			ret = spi_mem_exec_op(spinand->spimem, &op);
++			if (ret)
++				goto done;
++			if (!col && memcmp(buf, "RAWB", 4) && memcmp(buf, "BMT", 3))
++				break;
++		}
++		if (col == 2048) {
++			hits++;
++			valid += h188a_expected_table(block, buf);
++			if (block == 943 && h188a_expected_table(block, buf))
++				tag_ok = 256 * buf[12] + buf[13] > 4;
++			h188a_table_info(dev, block, buf);
++		}
++	}
++done:
++	dev_info(dev, "NAND-RO-06 signatures=%u scan_result=%d\n", hits, ret);
++	dev_info(dev, "FACTORY-07 matching_tables=%u\n", valid);
++	if (!ret && (hits != 2 || valid != 2))
++		ret = -EBADMSG;
++	if (!ret)
++		ret = h188a_snapshot(spinand, buf);
++	if (!ret) {
++		int eth_ret = tag_ok ? h188a_eth09(spinand, buf) : -ERANGE;
++
++		dev_info(dev, "FACTORY-09 GMAC0 label result=%d\n", eth_ret);
++	}
++	kfree(buf);
++	return ret;
++}
++
++/* H188A RAM diagnostic only. Never supply guessed ECC or register MTD. */
++static int h188a_check_id(struct spinand_device *spinand)
++{
++	struct device *dev = &spinand->spimem->spi->dev;
++	u8 id[SPINAND_MAX_ID_LEN], cfg, status;
++	int i, ret;
++
++	for (i = 0; i < 2; i++) {
++		ret = spinand_read_id_op(spinand, 0, 1, id);
++		if (ret)
++			return ret;
++		dev_info(dev, "NAND-RO-02 READID[%d]=%*phN\n",
++			 i, (int)sizeof(id), id);
++		if (id[0] != 0xc9 || id[1] != 0xa1)
++			return -ENODEV;
++	}
++
++	dev_info(dev, "NAND-RO-02 C9A1 HYF1GQ4UPACAE (ZTE table: 128 MiB, page 2048, OOB 128, erase 131072)\n");
++	ret = spinand_read_reg_op(spinand, REG_CFG, &cfg);
++	if (ret)
++		return ret;
++	ret = spinand_read_reg_op(spinand, REG_STATUS, &status);
++	if (ret)
++		return ret;
++	dev_info(dev, "NAND-RO-02 B0=%02x C0=%02x\n", cfg, status);
++	if (cfg != 0x10 || status != 0)
++		ret = -EPERM;
++	else
++		ret = h188a_check_samples(spinand);
++	if (!ret)
++		ret = h188a_tail_probe(spinand);
++	dev_info(dev, "FACTORY-07 result=%d stopping before MTD\n", ret);
++	return -ENODEV;
++}
++
+ static int spinand_detect(struct spinand_device *spinand)
+ {
+ 	struct device *dev = &spinand->spimem->spi->dev;
+@@ -1464,6 +1859,9 @@
+ 		return ret;
+ 
+ 	ret = spinand_id_detect(spinand);
++	if (ret == -EOPNOTSUPP && spinand->id.data[0] == 0xc9 &&
++	    spinand->id.data[1] == 0xa1)
++		return h188a_check_id(spinand);
+ 	if (ret) {
+ 		dev_err(dev, "unknown raw ID %*phN\n", SPINAND_MAX_ID_LEN,
+ 			spinand->id.data);
+@@ -1483,7 +1881,10 @@
+ 		 nanddev_size(nand) >> 20, nanddev_eraseblock_size(nand) >> 10,
+ 		 nanddev_page_size(nand), nanddev_per_page_oobsize(nand));
+ 
+-	return 0;
++	dev_info(dev, "NAND-RO-01 ID=%*phN\n", (int)spinand->id.len,
++		 spinand->id.data);
++	dev_info(dev, "NAND-RO-01 ID ONLY: stopping before MTD\n");
++	return -ENODEV;
+ }
+ 
+ static int spinand_configure_chip(struct spinand_device *spinand)

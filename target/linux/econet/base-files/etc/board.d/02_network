@@ -7,6 +7,9 @@ econet_setup_interfaces()
 	local board="$1"
 
 	case "$board" in
+	zte,h188a-v2)
+		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+		;;
 	dasan,h660gm-a-airtel|\
 	dasan,h660gm-a-generic|\
 	econet,en7528-generic|\

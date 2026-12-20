@@ -1,0 +1,81 @@
+--- a/drivers/spi/spi-airoha-snfi.c
++++ b/drivers/spi/spi-airoha-snfi.c
+@@ -555,6 +555,7 @@
+ static ssize_t airoha_snand_dirmap_read(struct spi_mem_dirmap_desc *desc,
+ 					u64 offs, size_t len, void *buf)
+ {
++	return -EROFS;
+ 	struct spi_device *spi = desc->mem->spi;
+ 	struct airoha_snand_ctrl *as_ctrl;
+ 	u8 *txrx_buf = spi_get_ctldata(spi);
+@@ -748,6 +749,7 @@
+ static ssize_t airoha_snand_dirmap_write(struct spi_mem_dirmap_desc *desc,
+ 					 u64 offs, size_t len, const void *buf)
+ {
++	return -EROFS;
+ 	struct spi_device *spi = desc->mem->spi;
+ 	u8 *txrx_buf = spi_get_ctldata(spi);
+ 	struct airoha_snand_ctrl *as_ctrl;
+@@ -929,6 +931,40 @@
+ 	return err;
+ }
+ 
++static bool h188a_allowed(const struct spi_mem_op *op)
++{
++	bool in = op->data.dir == SPI_MEM_DATA_IN && op->data.nbytes;
++	bool none = op->data.dir == SPI_MEM_NO_DATA && !op->data.nbytes;
++
++	if (op->cmd.nbytes != 1 || op->cmd.buswidth != 1)
++		return false;
++	switch (op->cmd.opcode) {
++	case 0x13: /* boot samples + 81 tail headers + two EEPROMs + label */
++		return none && op->addr.nbytes == 3 &&
++		       (op->addr.val <= 3 || op->addr.val == 16 ||
++			op->addr.val == 32 || op->addr.val == 63 ||
++			op->addr.val == 64 || op->addr.val == 127 ||
++			op->addr.val == 130 || op->addr.val == 138 ||
++			op->addr.val == 192 ||
++			(op->addr.val >= 943 * 64 && op->addr.val <= 1023 * 64 &&
++			 !(op->addr.val & 63))) &&
++		       op->addr.buswidth == 1 && !op->dummy.nbytes;
++	case 0x03: /* aligned main-data chunks, no spare area */
++		return in && op->addr.nbytes == 2 && op->addr.buswidth == 1 &&
++		       op->addr.val <= 2016 && !(op->addr.val & 31) &&
++		       op->dummy.nbytes == 1 && op->dummy.buswidth == 1 &&
++		       op->data.buswidth == 1 && op->data.nbytes == 32;
++	case 0xff: /* reset */
++		return none && !op->addr.nbytes && !op->dummy.nbytes;
++	case 0x9f: /* ID */
++		return in && op->addr.nbytes <= 1 && op->dummy.nbytes <= 1;
++	case 0x0f: /* GET FEATURE */
++		return in && op->addr.nbytes == 1 && op->data.nbytes == 1;
++	default:
++		return false;
++	}
++}
++
+ static int airoha_snand_exec_op(struct spi_mem *mem,
+ 				const struct spi_mem_op *op)
+ {
+@@ -939,6 +975,12 @@
+ 
+ 	as_ctrl = spi_controller_get_devdata(mem->spi->controller);
+ 
++	if (!h188a_allowed(op)) {
++		dev_err(&mem->spi->dev, "NAND-RO-01 denied opcode %02x\n",
++			(unsigned int)op->cmd.opcode);
++		return -EROFS;
++	}
++
+ 	op_len = op->cmd.nbytes;
+ 	addr_len = op->addr.nbytes;
+ 	dummy_len = op->dummy.nbytes;
+@@ -1052,7 +1094,7 @@
+ };
+ 
+ static const struct of_device_id airoha_snand_ids[] = {
+-	{ .compatible	= "airoha,en7581-snand" },
++	{ .compatible	= "zte,h188a-snfi-ro-id" },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, airoha_snand_ids);

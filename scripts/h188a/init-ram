@@ -1,0 +1,15 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+exec </dev/console >/dev/console 2>&1
+rescue() {
+    echo "H188A RAM-01 stopped at $1. UART rescue only."
+    while :; do /bin/sh; sleep 1; done
+}
+mount -t sysfs sysfs /sys || rescue sysfs
+of=/sys/firmware/devicetree/base
+[ -s "$of/pcie@1fb81000/pcie@0,0/wifi@0,0/mediatek,eeprom-data" ] || rescue 2G
+[ -s "$of/pcie@1fb83000/pcie@1,0/wifi@0,0/mediatek,eeprom-data" ] || rescue 5G
+[ -s "$of/ethernet@1fb50000/mac@0/local-mac-address" ] || rescue GMAC0
+umount /sys || rescue unmount
+echo "H188A RAM-01 factory properties present. Starting OpenWrt in RAM."
+exec /init.openwrt

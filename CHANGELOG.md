@@ -1,15 +1,11 @@
-# Changelog
+# Changes
 
-## v0.1 - Experimental RAM boot
+## v0.2
 
-- Initial H188A V2 device support.
-- Linux 6.18.52 and OpenWrt userspace.
-- Successful RAM boot on two WE devices.
-- Saved build configuration and pinned feed revisions.
-- English and Egyptian Arabic documentation.
-- Ethernet, Wi-Fi and permanent installation not supported.
+- Ethernet WAN and three LAN ports, dual-band Wi-Fi, LuCI and firewall support.
+- Standalone RAM boot and a USB bootstrap with persistent ext4 storage.
+- Restricted factory data reads and isolated H188A build scripts.
 
-## v0.2 - Planned
+## v0.1
 
-- Ethernet MAC and DSA switch support.
-- Physical Ethernet port mapping and testing.
+- Experimental RAM boot and UART console on two WE H188A V2 units.
