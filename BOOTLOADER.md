@@ -1,3 +1,5 @@
+> Historical research from v0.1. See the [v0.2 guide](INSTALL.md) for current files and lengths.
+
 # From a restricted bootloader to OpenWrt
 
 [العربية](BOOTLOADER.ar.md) | [Home](README.md)

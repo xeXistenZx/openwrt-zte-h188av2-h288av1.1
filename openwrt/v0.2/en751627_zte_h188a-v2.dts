@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+#include "en751627.dtsi"
+
+/ {
+	model = "ZTE ZXHN H188A V2";
+	compatible = "zte,h188a-v2", "econet,en751627";
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x08000000>;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200 earlycon";
+		stdout-path = "/serial@1fbf0000:115200";
+	};
+};
+
+/* Research kernel only. No stock compatible fallback. */
+&spi_ctrl {
+	compatible = "zte,h188a-snfi-ro-id";
+	status = "okay";
+};
+
+/* Ethernet port configuration */
+
+&ethernet {
+    status = "okay";
+};
+
+&gmac0 {
+    status = "okay";
+};
+
+&switch {
+    status = "okay";
+};
+
+&gsw_port0 {
+    label = "lan1";
+    status = "okay";
+};
+
+&gsw_port1 {
+    label = "lan2";
+    status = "okay";
+};
+
+&gsw_port2 {
+    label = "lan3";
+    status = "okay";
+};
+
+&gsw_port3 {
+    label = "wan";
+    status = "okay";
+};
+
+&gsw_port4 {
+    status = "disabled";
+};
+
+/* Experimental PCIe hardware discovery */
+
+&pcie0 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+/* FACTORY-07. No per-unit data in this DTB. */
+&slot0 {
+    wifi@0,0 {
+        compatible = "mediatek,mt76";
+        reg = <0 0 0 0 0>;
+    };
+};
+&slot1 {
+    wifi@0,0 {
+        compatible = "mediatek,mt76";
+        reg = <0 0 0 0 0>;
+    };
+};

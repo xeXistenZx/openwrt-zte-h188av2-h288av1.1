@@ -1,59 +1,42 @@
-# OpenWrt for ZTE ZXHN H188A V2 / H288A V1.1
+# OpenWrt for ZTE ZXHN H188A V2
 
-[العربية](README.ar.md)
+[العربية](README.ar.md) · [Boot guide](INSTALL.md) · [Source and builds](openwrt/README.md)
 
-Reviving old routers, reducing electronic waste and giving users freedom.
+Reuse an Egyptian ISP router with an Ethernet uplink, including an external fibre ONT. This independent experimental project aims to reduce electronic waste and give owners more control over their hardware.
 
-Our goal is to repurpose Egyptian ISP routers, including their use with FTTH through an external ONT.
+![WE ZTE ZXHN H188A V2](images/h188a_front.webp)
 
-## v0.1 — Experimental RAM boot
+*Illustration based on the December 2020 WE test unit.*
 
-Successfully tested on two WE H188A V2 routers manufactured in December 2020 and March 2021.
+## v0.2 · Choose an edition
 
-Hardware:
-- EcoNet EN751627
-- MIPS 1004Kc, four CPU threads
-- 128 MB DDR3 RAM
-- 128 MB SPI NAND
-- Four Ethernet ports
+Both editions require a serial connection and a fresh kernel transfer after every restart. The stock firmware remains on internal NAND. **Never upload these files to a firmware upgrade page or sysupgrade.**
 
-Working:
-- OpenWrt with Linux 6.18.52
-- RAM boot and UART console
-- USB controller detection
+| Edition | Files to download | After a restart |
+|---|---|---|
+| RAM | `H188A-V2-v0.2-RAM.bin` | Settings reset. No USB drive needed. |
+| USB | `H188A-V2-v0.2-USB.bin` and `H188A-V2-v0.2-rootfs.tar.gz` | Settings stay on the ext4 USB drive. |
 
-Not yet supported:
-- Ethernet and Wi-Fi
-- Permanent NAND installation
-- H288A compatibility remains unverified
+Downloads · [v0.2](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.2) · [SHA256SUMS](openwrt/v0.2/SHA256SUMS) · [v0.1](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.1)
 
-## Documentation
+## What works
 
-- [RAM boot](INSTALL.md)
-- [Bootloader discoveries](BOOTLOADER.md)
-- [Building from source](openwrt/README.md)
+- Three LAN ports and one Ethernet WAN, DHCP, DNS, IPv4 routing and NAT.
+- 2.4 GHz and 5 GHz Wi-Fi, LuCI and USB storage.
+- Linux 6.18.52 on EcoNet EN751627 with 128 MB DDR3 and four CPU threads.
 
-## Roadmap
+![LuCI · H188A V2 · USB](images/v02_luci_overview.webp)
 
-- v0.2: Ethernet support
-- Future: Wi-Fi, USB root filesystem, performance and permanent installation
-- Support for other Egyptian ISP variants
+*USB edition during testing. Set a root password before connecting clients.*
 
-Community contributions are welcome.
+## Known limitations
 
-This is an independent experimental project.
+The 5 GHz radio can use a random MAC address. DSL and permanent NAND installation are unsupported. H288A V1.1 and other ISP variants remain unverified. Check the exact model before testing.
 
-## Downloads
-
-[v0.1 experimental release](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/releases/tag/v0.1)
-
-The release includes the first tested OpenWrt
-initramfs, experimental bootloader research files
-and SHA-256 checksums.
-
-[Complete OpenWrt source](https://github.com/xeXistenZx/openwrt-zte-h188av2-h288av1.1/tree/source-v0.1)
+[Hardware tests](TESTING.md) · [Bootloader research](BOOTLOADER.md) · [Roadmap](ROADMAP.md) · [Changes](CHANGELOG.md)
 
 ## Licence and contributions
+
 
 This is an open-source community project.
 
